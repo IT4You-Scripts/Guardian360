@@ -2637,6 +2637,13 @@ catch {
     }).Count -gt 0
     $resumoJsonOk = $false
     if ($script:GuardianJsonDestino) { $resumoJsonOk = Test-Path -LiteralPath $script:GuardianJsonDestino -PathType Leaf }
+    # Reinicio pendente do Windows (servicing ou Windows Update): so informa o usuario; nao gera ressalva,
+    # nao altera o JSON nem a API. (PendingFileRenameOperations fica de fora: e comum e nao exige aviso.)
+    $rebootPendenteWindows = $false
+    try {
+        $rebootPendenteWindows = (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
+                                 (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')
+    } catch { $rebootPendenteWindows = $false }
     $pendencias = @()
     if ($wingetInconsistente) { $pendencias += 'Winget: resultado interno exige verificacao' }
     if ($integridadeSuspeita) { $pendencias += 'Integridade: divergencia nos dados da fase 02' }
@@ -2652,6 +2659,7 @@ catch {
     Write-Host ('  Tempo         {0}' -f (Format-Elapsed $scriptStart.Elapsed)) -ForegroundColor White
     Write-Host ('  Relatorio     {0}' -f $(if ($resumoJsonOk) { 'JSON gerado' } else { 'Indisponivel' })) -ForegroundColor White
     Write-Host ('  API           {0}' -f $global:GuardianEnvioApiStatus) -ForegroundColor White
+    if ($rebootPendenteWindows) { Write-Host '  Reinicio      Reinicie o computador para concluir as atualizacoes do Windows' -ForegroundColor Yellow }
     Write-Host ('  ' + ('─' * 51)) -ForegroundColor DarkGray
     # A nota exibida na WPF e lida APENAS do JSON definitivo ja consolidado.
     # Nenhum arquivo temporario nem alteracao de esquema/API.
@@ -2774,6 +2782,7 @@ catch {
     $uiHealth.apiStatus = if ($apiStatusText -match '(?i)^(Falhou|Falha|N[aã]o enviado)') { 'pending' } else { 'other' }
     # Apenas a LiveUI recebe os IDs ignorados; nao altera o JSON final nem a API.
     $uiHealth.skippedPhases = @($PulaFases)
+    $uiHealth.rebootPending = [bool]$rebootPendenteWindows
     if ($resumoJsonOk -and $null -ne $finalReport -and $finalReport.PSObject.Properties.Name -contains 'telemetria' -and $null -ne $finalReport.telemetria -and $null -ne $finalReport.telemetria.eventos_windows) {
         $ev = $finalReport.telemetria.eventos_windows
         function Convert-GuardianEventTotal {

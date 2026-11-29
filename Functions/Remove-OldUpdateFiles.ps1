@@ -8,31 +8,29 @@
         Write-Host ""
 
         if (Get-Command "Dism" -ErrorAction SilentlyContinue) {
-            # Reinicio pendente (servicing / Windows Update / pending.xml) impede o StartComponentCleanup.
-            # Nao e erro: adia, sem alterar nada, e a proxima execucao apos o reinicio conclui.
-            $motivosPendencia = @()
-            try {
-                if (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') { $motivosPendencia += 'reinicialização pendente (servicing)' }
-                if (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') { $motivosPendencia += 'reinicialização pendente (Windows Update)' }
-                if (Test-Path -LiteralPath (Join-Path $env:windir 'WinSxS\pending.xml')) { $motivosPendencia += 'pending.xml presente' }
-            } catch { }
-            if ($motivosPendencia.Count -gt 0) {
-                return ("Limpeza de componentes adiada (nada foi alterado): " + ($motivosPendencia -join '; ') + ".")
-            }
-
             Write-Host "Isso pode levar alguns minutos. Por favor, aguarde..." -ForegroundColor Yellow
             Write-Host ""
 
+            # A saida do DISM continua seguindo para o pipeline (o Optimize-JsonReport le
+            # "Versao" e "concluida com exito" desse texto); aqui so conferimos o codigo de saida.
             Dism /Online /Cleanup-Image /StartComponentCleanup /ResetBase /NoRestart
-            $dismExit = $LASTEXITCODE
+            $codigoDism = $LASTEXITCODE
 
-            # 0 = sucesso; 3010 = sucesso com reinicializacao necessaria.
-            if ($dismExit -ne 0 -and $dismExit -ne 3010) {
-                throw "DISM terminou com código $dismExit."
+            # 0 = ok; 3010 = ok, reinicializacao pendente.
+            # Na falha, a mensagem NAO usa as palavras "sucesso"/"exito" (o conversor do JSON
+            # considera essas palavras como indicio de que a limpeza deu certo).
+            if ($codigoDism -ne 0 -and $codigoDism -ne 3010) {
+                $msgDism = "DISM terminou com erro (código $codigoDism); a limpeza de componentes não foi concluída."
+                Write-Host "ERRO: $msgDism" -ForegroundColor Red
+                throw $msgDism
             }
 
             Write-Host "Limpeza de componentes do Windows concluída com Sucesso!" -ForegroundColor Green
             Write-Host ""
+
+            if ($codigoDism -eq 3010) {
+                return "StartComponentCleanup executado com sucesso via DISM (reinicialização pendente)."
+            }
 
             return "StartComponentCleanup executado com sucesso via DISM."
         }
