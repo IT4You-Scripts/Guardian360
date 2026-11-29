@@ -1,4 +1,4 @@
-﻿<#
+﻿﻿<#
 ====================================================================
   CONVERSOR Json
   - Hardware limpo (sem discos e sem partições)
@@ -710,8 +710,13 @@ if ($faseDismClean) {
     $versaoFerramenta = $null
     $versaoImagem = $null
     $sucesso = $false
+    $adiada = $false
 
     foreach ($l in $linhas) {
+
+        if ($l -match "adiada") {
+            $adiada = $true
+        }
 
         if ($l -match "Vers[aã]o:\s*(.*)$") {
             $versaoFerramenta = $matches[1].Trim()
@@ -729,6 +734,8 @@ if ($faseDismClean) {
     # criar texto interpretado
     $interpretacao = if ($sucesso) {
         "A limpeza de componentes do Windows foi concluída com sucesso."
+    } elseif ($adiada) {
+        "A limpeza de componentes do Windows foi adiada por reinicialização pendente; nada foi alterado."
     } else {
         "A limpeza de componentes do Windows encontrou problemas."
     }
@@ -739,6 +746,7 @@ if ($faseDismClean) {
         VersaoFerramentaDISM     = $versaoFerramenta
         VersaoImagemWindows      = $versaoImagem
         IntegridadeComponentes    = $interpretacao
+        Adiada                   = $adiada
         Observacoes              = "StartComponentCleanup executado para remover componentes antigos do Windows."
     }
 }
