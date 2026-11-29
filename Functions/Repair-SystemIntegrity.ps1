@@ -5,7 +5,7 @@
     )
 
     # Tempo maximo (minutos) de cada etapa demorada: DISM cleanup, DISM RestoreHealth e SFC.
-    $tempoLimiteMin = 60
+    $tempoLimiteMin = 110
 
     function Test-PendingReboot {
         try {

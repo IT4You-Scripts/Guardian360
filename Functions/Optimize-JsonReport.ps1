@@ -859,15 +859,27 @@ try {
             $ghostData  = [datetime]::ParseExact([string]$ghostInteg.data, 'yyyy-MM-dd HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture)
             $ghostIdade = (New-TimeSpan -Start $ghostData -End (Get-Date)).Days
             if ($ghostIdade -le 60) {
-                $ghostSfcOk   = ([int]$ghostInteg.sfc_exit_code -eq 0)
-                $ghostDismOk  = ([int]$ghostInteg.dism_exit_code -eq 0)
-                $ghostCleanOk = ($null -eq $ghostInteg.cleanup_exit_code) -or ([int]$ghostInteg.cleanup_exit_code -eq 0)
-                if ($ghostSfcOk -and $ghostDismOk) {
-                    $notaIntegridade = if ($ghostCleanOk) { 100 } else { 90 }
-                } elseif ($ghostSfcOk -or $ghostDismOk) {
-                    $notaIntegridade = 40
-                } else {
+                # Codigo -1 = etapa encerrada por tempo limite no Ghost (nao terminou). Nao e falha
+                # comprovada do Windows: nao pode ser tratada como arquivo corrompido.
+                $ghostSfcCod   = [int]$ghostInteg.sfc_exit_code
+                $ghostDismCod  = [int]$ghostInteg.dism_exit_code
+                $ghostCleanCod = if ($null -eq $ghostInteg.cleanup_exit_code) { 0 } else { [int]$ghostInteg.cleanup_exit_code }
+                $ghostSfcOk    = ($ghostSfcCod -eq 0)
+                $ghostDismOk   = ($ghostDismCod -eq 0)
+                $ghostSfcFalha  = ($ghostSfcCod -ne 0 -and $ghostSfcCod -ne -1)
+                $ghostDismFalha = ($ghostDismCod -ne 0 -and $ghostDismCod -ne -1)
+                $ghostCleanOk   = ($ghostCleanCod -eq 0)
+                $ghostIncompleta = ($ghostSfcCod -eq -1 -or $ghostDismCod -eq -1 -or $ghostCleanCod -eq -1)
+
+                if ($ghostSfcFalha -and $ghostDismFalha) {
                     $notaIntegridade = 10
+                } elseif ($ghostSfcFalha -or $ghostDismFalha) {
+                    $notaIntegridade = 40
+                } elseif ($ghostIncompleta) {
+                    # Sem falha comprovada, mas a verificacao nao terminou: leve desconto, sem alarme.
+                    $notaIntegridade = 90
+                } elseif ($ghostSfcOk -and $ghostDismOk) {
+                    $notaIntegridade = if ($ghostCleanOk) { 100 } else { 90 }
                 }
             }
         }
