@@ -2626,7 +2626,13 @@ catch {
     if ($scriptStart -and $scriptStart.IsRunning) { $scriptStart.Stop() }
     $qtdEtapas = @($jsonResults).Count
     $qtdFases = @($script:GuardianSelectedPhases).Count
-    $qtdAvisos = @($jsonResults | Where-Object { $_.Status -ne 'OK' }).Count
+    # Reinicio pendente do Windows faz o DISM adiar a limpeza de componentes (ALERTA).
+    # Nesse caso especifico nao e ressalva: o proprio Windows pede o reinicio.
+    $rebootPendenteWindows = Get-RebootPending
+    $qtdAvisos = @($jsonResults | Where-Object {
+        $_.Status -ne 'OK' -and
+        -not ($rebootPendenteWindows -and $_.Status -eq 'ALERTA' -and $_.Phase -match '(?i)^Limpeza dos arquivos tempor.rios dos componentes')
+    }).Count
     $wingetInconsistente = @($jsonResults | Where-Object {
         $_.Phase -match 'Winget' -and $_.Mensagem -isnot [string] -and
         $_.Mensagem -and $_.Mensagem.AtualizacaoBemSucedida -eq $false
