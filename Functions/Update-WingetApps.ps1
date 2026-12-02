@@ -18,6 +18,15 @@
             $wingetExe = $wingetCommand.Source
         }
 
+        # O atalho (alias) do winget em AppData\Local\Microsoft\WindowsApps pode nao abrir quando o
+        # Guardian roda com outra conta (erro "Nao e possivel o acesso ao arquivo pelo sistema").
+        # Preferir o executavel real em Program Files\WindowsApps; o atalho fica como ultimo recurso.
+        $wingetAlias = $null
+        if ($wingetExe -and $wingetExe -match '(?i)\\AppData\\Local\\Microsoft\\WindowsApps\\') {
+            $wingetAlias = $wingetExe
+            $wingetExe = $null
+        }
+
         if (-not $wingetExe) {
 
             $wingetExe = Get-ChildItem `
@@ -27,6 +36,8 @@
                 Sort-Object LastWriteTime -Descending |
                 Select-Object -First 1 -ExpandProperty FullName
         }
+
+        if (-not $wingetExe -and $wingetAlias) { $wingetExe = $wingetAlias }
 
         if (-not $wingetExe) {
 
@@ -174,6 +185,71 @@
         }
 
         Write-Host "- Bloqueio do PowerShell 7: $(if ($pinCriado) { 'criado' } else { 'ja existente' })."
+
+        # ============================================================
+        # 5B. PRESERVAR O IDIOMA PT-BR
+        # No Winget, alguns programas tem um pacote por idioma (o pacote sem sufixo e o en-US) e
+        # "upgrade --all" trocaria a versao em portugues pela em ingles. Para cada programa da lista
+        # abaixo instalado em pt-BR: bloquear o pacote en-US no upgrade geral e atualizar pelo pacote
+        # pt-BR. Programa ausente ou nao instalado em pt-BR: nada muda.
+        # ============================================================
+
+        $idiomaProgramas = @(
+            @{ Nome = 'Firefox';         Regex = '^Mozilla Firefox\s+(?!ESR)(?:[\d.]+\s+)?\((?:x64|x86) pt-BR\)$';       IdBloquear = 'Mozilla.Firefox';         IdPtBr = 'Mozilla.Firefox.pt-BR' },
+            @{ Nome = 'Firefox ESR';     Regex = '^Mozilla Firefox ESR\s+(?:[\d.]+\s+)?\((?:x64|x86) pt-BR\)$';          IdBloquear = 'Mozilla.Firefox.ESR';     IdPtBr = 'Mozilla.Firefox.ESR.pt-BR' },
+            @{ Nome = 'Thunderbird';     Regex = '^Mozilla Thunderbird\s+(?!ESR)(?:[\d.]+\s+)?\((?:x64|x86) pt-BR\)$';   IdBloquear = 'Mozilla.Thunderbird';     IdPtBr = 'Mozilla.Thunderbird.pt-BR' }
+        )
+
+        $instalados = New-Object 'System.Collections.Generic.List[string]'
+        try {
+            foreach ($uninstallRoot in @(
+                'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+                'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+            )) {
+                foreach ($uninstallEntry in @(Get-ItemProperty -Path $uninstallRoot -ErrorAction SilentlyContinue)) {
+                    if ($uninstallEntry.PSObject.Properties['DisplayName']) { $instalados.Add([string]$uninstallEntry.DisplayName) }
+                }
+            }
+        }
+        catch { }
+
+        foreach ($programa in $idiomaProgramas) {
+            if (-not (@($instalados | Where-Object { $_ -match $programa.Regex }).Count -gt 0)) { continue }
+
+            Write-Host "- $($programa.Nome) em portugues detectado; protegendo o idioma..."
+            $idiomaPinOutput = @(& $wingetExe pin add --id $programa.IdBloquear --exact --accept-source-agreements --disable-interactivity 2>&1 | ForEach-Object { [string]$_ })
+            $idiomaPinExitCode = $LASTEXITCODE
+            $idiomaPinText = $idiomaPinOutput -join "`n"
+            $idiomaPinJaExiste = $idiomaPinText -match '(?i)(already\s+(?:has\s+)?(?:a\s+)?pin|already\s+pinned|pin\s+already\s+exists|pin\s+exists|marcador[^\r\n]{0,90}j[aá]\s+existe|j[aá]\s+existe[^\r\n]{0,90}marcador|pino[^\r\n]{0,90}j[aá]\s+existe)'
+            if (-not (($idiomaPinExitCode -eq 0) -or $idiomaPinJaExiste)) {
+                Write-Host "- FALHA ao proteger o idioma ($($programa.Nome)); upgrade administrativo nao executado." -ForegroundColor Yellow
+                return [PSCustomObject]@{
+                    MensagemTecnica = "Nao foi possivel estabelecer ou reconhecer o pin de idioma ($($programa.IdBloquear)) no contexto administrativo. Codigo=$idiomaPinExitCode. $idiomaPinText"
+                    ExitCode        = 1
+                }
+            }
+            # Atualiza pelo pacote em portugues. Sem versao nova, o Winget apenas informa e segue.
+            try {
+                $idiomaProcess = Start-Process `
+                    -FilePath $wingetExe `
+                    -ArgumentList @(
+                        "install",
+                        "--id",
+                        $programa.IdPtBr,
+                        "--exact",
+                        "--source",
+                        "winget",
+                        "--silent",
+                        "--disable-interactivity",
+                        "--accept-package-agreements",
+                        "--accept-source-agreements"
+                    ) `
+                    -NoNewWindow `
+                    -Wait `
+                    -PassThru
+            }
+            catch { }
+        }
 
         # ============================================================
         # 6. UPGRADE
