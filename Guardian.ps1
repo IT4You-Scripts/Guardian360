@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+﻿#Requires -Version 7.0
 
 <#
 .SYNOPSIS
@@ -1886,12 +1886,73 @@ function Remove-GuardianApprovedApps([string]$Regex) {
   }
   if ($issues.Count -gt 0) { throw ('PENDENTE: '+($issues -join ' | ')) }
 }
+function Invoke-GuardianMalwarebytesAttempt([string]$Exe,[string]$Arguments,[int]$TimeoutSec=150) {
+  # Uma tentativa com tempo maximo curto. Se o desinstalador abrir janela e ficar esperando,
+  # ele e encerrado a forca (com os processos filhos) e o Guardian segue para a proxima tentativa.
+  if ([string]::IsNullOrWhiteSpace($Exe) -or -not (Test-Path -LiteralPath $Exe)) { return }
+  Write-GuardianUninstallDebug ('MALWAREBYTES TENTATIVA {0} {1}' -f $Exe,$Arguments)
+  $p = Start-Process -FilePath $Exe -ArgumentList $Arguments -PassThru -WindowStyle Hidden -ErrorAction Stop
+  try {
+    if (-not $p.WaitForExit($TimeoutSec * 1000)) {
+      Write-GuardianUninstallDebug 'MALWAREBYTES: tempo esgotado; encerrando o desinstalador.'
+      try { & "$env:WINDIR\System32\taskkill.exe" /PID $p.Id /T /F 2>&1 | Out-Null } catch { }
+      try { Get-Process -Name 'mbuns','mb5uns' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue } catch { }
+    }
+  } finally { $p.Dispose() }
+}
 function Remove-GuardianMalwarebytesAll {
   # A execucao deste Checkup e autorizacao operacional para remover o Malwarebytes
   # independentemente da licenca (Free, Trial ou Premium).
-  # Para produtos sem desinstalador silencioso conhecido, informar pendencia;
-  # nao adivinhar switches nem remover arquivos de protecao manualmente.
-  Remove-GuardianApprovedApps '(?i)^Malwarebytes(?:\s|$)'
+  # Independente de versao: tenta varias formas de remocao silenciosa, cada uma com tempo maximo,
+  # e confirma pela ausencia do registro. Nunca deixa o Guardian parado em janela do desinstalador.
+  # Nao remove arquivos de protecao manualmente.
+  $regex = '(?i)^Malwarebytes(?:\s|$)'
+  $targets = @(Get-GuardianUninstallMatches $regex)
+  if ($targets.Count -eq 0) { Write-GuardianUninstallDebug ('NAO ENCONTRADO: '+$regex); return }
+  $candidates = New-Object System.Collections.Generic.List[object]
+  $mbunsPadrao = Join-Path $env:ProgramFiles 'Malwarebytes\Anti-Malware\mbuns.exe'
+  foreach ($app in $targets) {
+    $normal = if ($app.PSObject.Properties['UninstallString']) { [string]$app.PSObject.Properties['UninstallString'].Value } else { '' }
+    $quiet  = if ($app.PSObject.Properties['QuietUninstallString']) { [string]$app.PSObject.Properties['QuietUninstallString'].Value } else { '' }
+    # 1) MSI: independe de versao.
+    $msi = [regex]::Match(($quiet+' '+$normal),'\{[0-9a-fA-F-]{36}\}')
+    if ($msi.Success -and ($quiet+' '+$normal) -match '(?i)\bmsiexec') {
+      $candidates.Add([pscustomobject]@{Exe="$env:windir\System32\msiexec.exe";Arguments=('/x '+$msi.Value+' /qn /norestart')})
+    }
+    # 2) Desinstalador registrado pelo proprio produto (nesta versao), com os switches conhecidos.
+    foreach ($entry in @($quiet,$normal)) {
+      if ([string]::IsNullOrWhiteSpace($entry)) { continue }
+      try {
+        $parsed = Split-GuardianUninstallCommand $entry
+        if ($parsed.Exe -match '(?i)\\Malwarebytes\\') {
+          # Desinstalador do tipo Inno Setup: switches documentados para implantacao silenciosa.
+          $candidates.Add([pscustomobject]@{Exe=$parsed.Exe;Arguments='/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOSURVEY'})
+          $candidates.Add([pscustomobject]@{Exe=$parsed.Exe;Arguments='-nosurvey -uninstall -silent'})
+          $candidates.Add([pscustomobject]@{Exe=$parsed.Exe;Arguments='-uninstall -silent'})
+          if ($entry -eq $quiet -and $parsed.Arguments) { $candidates.Add([pscustomobject]@{Exe=$parsed.Exe;Arguments=$parsed.Arguments}) }
+        }
+      } catch { }
+    }
+  }
+  # 3) Caminho padrao do produto.
+  $mb5unsPadrao = Join-Path $env:ProgramFiles 'Malwarebytes\Anti-Malware\mb5uns.exe'
+  foreach ($padrao in @($mbunsPadrao,$mb5unsPadrao)) {
+    $candidates.Add([pscustomobject]@{Exe=$padrao;Arguments='/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOSURVEY'})
+    $candidates.Add([pscustomobject]@{Exe=$padrao;Arguments='-nosurvey -uninstall -silent'})
+    $candidates.Add([pscustomobject]@{Exe=$padrao;Arguments='-uninstall -silent'})
+  }
+  $visto = @{}
+  foreach ($c in $candidates) {
+    $chave = ($c.Exe + '|' + $c.Arguments).ToLowerInvariant()
+    if ($visto.ContainsKey($chave)) { continue }
+    $visto[$chave] = $true
+    try { Invoke-GuardianMalwarebytesAttempt $c.Exe $c.Arguments } catch { Write-GuardianUninstallDebug ('MALWAREBYTES FALHA: '+$_.Exception.Message) }
+    foreach ($check in 1..5) {
+      if (@(Get-GuardianUninstallMatches $regex).Count -eq 0) { Write-GuardianUninstallDebug 'REMOVIDO Malwarebytes'; return }
+      Start-Sleep -Seconds 3
+    }
+  }
+  throw 'PENDENTE: Malwarebytes nao removido por nenhuma tentativa silenciosa; remocao manual necessaria.'
 }
 
 # Higienizacao pos-desinstalacao, restrita a artefatos exclusivos dos produtos aprovados.
