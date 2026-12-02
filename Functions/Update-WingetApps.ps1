@@ -190,14 +190,14 @@
         # 5B. PRESERVAR O IDIOMA PT-BR
         # No Winget, alguns programas tem um pacote por idioma (o pacote sem sufixo e o en-US) e
         # "upgrade --all" trocaria a versao em portugues pela em ingles. Para cada programa da lista
-        # abaixo instalado em pt-BR: bloquear o pacote en-US no upgrade geral e atualizar pelo pacote
-        # pt-BR. Programa ausente ou nao instalado em pt-BR: nada muda.
+        # abaixo instalado em pt-BR ou en-US (clientes 100% brasileiros): bloquear o pacote en-US no
+        # upgrade geral e atualizar/instalar pelo pacote pt-BR. Um en-US vira pt-BR. Programa ausente: nada muda.
         # ============================================================
 
         $idiomaProgramas = @(
-            @{ Nome = 'Firefox';         Regex = '^Mozilla Firefox\s+(?!ESR)(?:[\d.]+\s+)?\((?:x64|x86) pt-BR\)$';       IdBloquear = 'Mozilla.Firefox';         IdPtBr = 'Mozilla.Firefox.pt-BR' },
-            @{ Nome = 'Firefox ESR';     Regex = '^Mozilla Firefox ESR\s+(?:[\d.]+\s+)?\((?:x64|x86) pt-BR\)$';          IdBloquear = 'Mozilla.Firefox.ESR';     IdPtBr = 'Mozilla.Firefox.ESR.pt-BR' },
-            @{ Nome = 'Thunderbird';     Regex = '^Mozilla Thunderbird\s+(?!ESR)(?:[\d.]+\s+)?\((?:x64|x86) pt-BR\)$';   IdBloquear = 'Mozilla.Thunderbird';     IdPtBr = 'Mozilla.Thunderbird.pt-BR' }
+            @{ Nome = 'Firefox';         Regex = '^Mozilla Firefox\s+(?!ESR)(?:[\d.]+\s+)?\((?:x64|x86) (?:pt-BR|en-US)\)$';       IdBloquear = 'Mozilla.Firefox';         IdPtBr = 'Mozilla.Firefox.pt-BR' },
+            @{ Nome = 'Firefox ESR';     Regex = '^Mozilla Firefox ESR\s+(?:[\d.]+\s+)?\((?:x64|x86) (?:pt-BR|en-US)\)$';          IdBloquear = 'Mozilla.Firefox.ESR';     IdPtBr = 'Mozilla.Firefox.ESR.pt-BR' },
+            @{ Nome = 'Thunderbird';     Regex = '^Mozilla Thunderbird\s+(?!ESR)(?:[\d.]+\s+)?\((?:x64|x86) (?:pt-BR|en-US)\)$';   IdBloquear = 'Mozilla.Thunderbird';     IdPtBr = 'Mozilla.Thunderbird.pt-BR' }
         )
 
         $instalados = New-Object 'System.Collections.Generic.List[string]'
@@ -216,7 +216,7 @@
         foreach ($programa in $idiomaProgramas) {
             if (-not (@($instalados | Where-Object { $_ -match $programa.Regex }).Count -gt 0)) { continue }
 
-            Write-Host "- $($programa.Nome) em portugues detectado; protegendo o idioma..."
+            Write-Host "- $($programa.Nome) detectado; mantendo/definindo o idioma pt-BR..."
             $idiomaPinOutput = @(& $wingetExe pin add --id $programa.IdBloquear --exact --accept-source-agreements --disable-interactivity 2>&1 | ForEach-Object { [string]$_ })
             $idiomaPinExitCode = $LASTEXITCODE
             $idiomaPinText = $idiomaPinOutput -join "`n"
